@@ -4,11 +4,12 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '@/lib/supabase';
-import { Account, Transaction, TransactionType, Category } from '@/types/database';
+import { Account, Transaction, TransactionType, Category, RecurrenceRule } from '@/types/database';
 import { DEFAULT_CATEGORIES, colors, fonts } from '@/constants/theme';
 import * as ImagePicker from 'expo-image-picker';
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, startOfWeek, endOfWeek, isSameMonth, isSameDay, isToday } from 'date-fns';
 import { es } from 'date-fns/locale';
+import { File } from 'expo-file-system';
 import { Card } from '@/components/ui/Card';
 import { getBalanceDelta, getReverseBalanceDelta, getTransferGroupId, isTransferTransaction } from '@/utils/transactions';
 import { sendBudgetThresholdNotifications } from '@/lib/notifications';
@@ -39,6 +40,8 @@ export default function AddTransactionScreen() {
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
   const [categorySearch, setCategorySearch] = useState('');
   const [expandedCategoryIds, setExpandedCategoryIds] = useState<string[]>([]);
+  const [isRecurring, setIsRecurring] = useState(false);
+  const [recurrenceRule, setRecurrenceRule] = useState<RecurrenceRule>('monthly');
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [editingTransferPair, setEditingTransferPair] = useState<Transaction[]>([]);
 
@@ -180,12 +183,16 @@ export default function AddTransactionScreen() {
   const uploadReceipt = async (userId: string): Promise<string | null> => {
     if (!receiptUri) return null;
     setUploading(true);
-    const ext = receiptUri.split('.').pop()?.toLowerCase() ?? 'jpg';
+    const uriParts = receiptUri.split('.');
+    const ext = uriParts.pop()?.toLowerCase() ?? 'jpg';
+    const mime = ext === 'png' ? 'image/png' : 'image/jpeg';
     const path = `${userId}/${Date.now()}.${ext}`;
     try {
-      const response = await fetch(receiptUri);
-      const blob = await response.blob();
-      const { error } = await supabase.storage.from('receipts').upload(path, blob, { contentType: `image/${ext === 'png' ? 'png' : 'jpeg'}` });
+      const file = new File(receiptUri);
+      const arrayBuffer = await file.arrayBuffer();
+      const { error } = await supabase.storage.from('receipts').upload(path, arrayBuffer, {
+        contentType: mime,
+      });
       if (error) throw error;
       return path;
     } catch (e: any) {
@@ -282,24 +289,47 @@ export default function AddTransactionScreen() {
         description: description.trim() || null,
         notes: notes.trim() || null,
         date: selectedDate.toISOString(),
-        is_recurring: false,
-        recurrence_rule: null,
+        is_recurring: isRecurring,
+        recurrence_rule: isRecurring ? recurrenceRule : null,
         tags: null,
         receipt_url: receiptPath,
       };
+
+      let insertedTxId: string | null = null;
 
       if (editingTransaction) {
         const { error: txError } = await supabase.from('transactions').update(payload).eq('id', editingTransaction.id);
         if (txError) { setSaving(false); Alert.alert('Error', txError.message); return; }
         await updateAccountBalance(editingTransaction.account_id, getReverseBalanceDelta(editingTransaction));
         await updateAccountBalance(accountId, getBalanceDelta({ type, amount: numAmount }));
+        insertedTxId = editingTransaction.id;
       } else {
-        const { error: txError } = await supabase.from('transactions').insert({
+        const { data: inserted, error: txError } = await supabase.from('transactions').insert({
           user_id: user.id,
           ...payload,
-        });
+        }).select('id').single();
         if (txError) { setSaving(false); Alert.alert('Error', txError.message); return; }
         await updateAccountBalance(accountId, getBalanceDelta({ type, amount: numAmount }));
+        insertedTxId = inserted?.id ?? null;
+      }
+
+      if (isRecurring && insertedTxId) {
+        const { data: recurringRecord, error: recurringError } = await supabase.from('recurring_transactions').insert({
+          user_id: user.id,
+          type,
+          amount: numAmount,
+          account_id: accountId,
+          category_id: categoryId || null,
+          description: description.trim() || null,
+          notes: notes.trim() || null,
+          recurrence_rule: recurrenceRule,
+          next_run_date: format(selectedDate, 'yyyy-MM-dd'),
+          status: 'active',
+        }).select('id').single();
+
+        if (!recurringError && recurringRecord) {
+          await supabase.from('transactions').update({ recurring_transaction_id: recurringRecord.id }).eq('id', insertedTxId);
+        }
       }
     }
 
@@ -486,6 +516,66 @@ export default function AddTransactionScreen() {
           placeholder="Opcional" value={notes} onChangeText={setNotes}
           multiline numberOfLines={3} placeholderTextColor={colors.textTertiary}
         />
+
+        {/* Recurring */}
+        {type !== 'transfer' && (
+          <>
+            <View style={{
+              flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+              backgroundColor: colors.surface, borderRadius: 12,
+              paddingHorizontal: 14, paddingVertical: 12, marginBottom: isRecurring ? 12 : 20,
+            }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Ionicons name="repeat-outline" size={20} color={colors.textSecondary} />
+                <Text style={{ fontSize: 14, fontFamily: fonts.medium, color: colors.textPrimary }}>
+                  Movimiento recurrente
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setIsRecurring(!isRecurring)}
+                style={{
+                  width: 50, height: 28, borderRadius: 14,
+                  backgroundColor: isRecurring ? colors.primary : colors.surfaceElevated,
+                  padding: 2, justifyContent: 'center',
+                }}
+                activeOpacity={0.7}
+              >
+                <View style={{
+                  width: 24, height: 24, borderRadius: 12,
+                  backgroundColor: '#FFFFFF',
+                  alignSelf: isRecurring ? 'flex-end' : 'flex-start',
+                }} />
+              </TouchableOpacity>
+            </View>
+            {isRecurring && (
+              <View style={{ marginBottom: 20 }}>
+                <Text style={{ fontSize: 12, fontFamily: fonts.medium, color: colors.textSecondary, marginBottom: 8 }}>Frecuencia</Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {(['weekly', 'monthly', 'yearly'] as RecurrenceRule[]).map((r) => {
+                    const isActive = recurrenceRule === r;
+                    const labels: Record<string, string> = { weekly: 'Semanal', monthly: 'Mensual', yearly: 'Anual' };
+                    return (
+                      <TouchableOpacity
+                        key={r}
+                        style={{
+                          flex: 1, paddingVertical: 10, borderRadius: 10,
+                          backgroundColor: isActive ? colors.primary : colors.surfaceElevated,
+                          alignItems: 'center',
+                        }}
+                        onPress={() => setRecurrenceRule(r)}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={{ fontSize: 12, fontFamily: fonts.semibold, color: isActive ? '#FFFFFF' : colors.textSecondary }}>
+                          {labels[r]}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
+          </>
+        )}
 
         {/* Receipt */}
         <Text style={{ fontSize: 13, fontFamily: fonts.medium, color: colors.textSecondary, marginBottom: 10 }}>Ticket</Text>

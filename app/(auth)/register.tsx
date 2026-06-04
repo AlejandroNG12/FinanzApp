@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity,
-  Alert, KeyboardAvoidingView, Platform, ScrollView,
+  Alert, KeyboardAvoidingView, Platform, ScrollView, Image,
 } from 'react-native';
 import { Link, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -97,13 +97,16 @@ export default function RegisterScreen() {
       >
         {/* Branding */}
         <View style={{ alignItems: 'center', marginBottom: 48 }}>
-          <View style={{
-            width: 72, height: 72, borderRadius: 20,
-            backgroundColor: colors.primaryLight,
-            alignItems: 'center', justifyContent: 'center', marginBottom: 16,
-          }}>
-            <Text style={{ fontSize: 36 }}>💰</Text>
-          </View>
+          <Image
+            source={require('../../assets/app_logo.png')}
+            style={{
+              width: 80,
+              height: 80,
+              marginBottom: 20,
+              borderRadius: 20,
+            }}
+            resizeMode="contain"
+          />
           <Text style={{ fontSize: 28, fontFamily: fonts.bold, color: colors.textPrimary }}>
             Crear cuenta
           </Text>
@@ -147,11 +150,7 @@ export default function RegisterScreen() {
               alignItems: 'center',
               marginTop: 8,
               opacity: loading ? 0.6 : 1,
-              shadowColor: colors.primary,
-              shadowOpacity: 0.4,
-              shadowRadius: 12,
-              shadowOffset: { width: 0, height: 4 },
-              elevation: 8,
+              boxShadow: '0 4px 12px rgba(59, 130, 246, 0.4)',
             }}
             onPress={handleRegister}
             disabled={loading}

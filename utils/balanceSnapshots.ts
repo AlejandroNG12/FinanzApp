@@ -1,10 +1,10 @@
+import { getISOWeek } from 'date-fns';
 import { Account } from '@/types/database';
 import { supabase } from '@/lib/supabase';
 
 export function getCurrentBalancePeriodKey(date = new Date()) {
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const half = date.getDate() <= 15 ? 'a' : 'b';
-  return `${date.getFullYear()}-${month}-${half}`;
+  const week = getISOWeek(date);
+  return `${date.getFullYear()}-W${String(week).padStart(2, '0')}`;
 }
 
 export async function captureCurrentBalanceSnapshot(accounts: Account[]) {

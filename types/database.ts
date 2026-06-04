@@ -1,6 +1,8 @@
 export type AccountType = 'bank' | 'card' | 'cash' | 'investment';
 export type TransactionType = 'expense' | 'income' | 'transfer';
 export type BillingCycle = 'weekly' | 'monthly' | 'yearly';
+export type RecurrenceRule = 'weekly' | 'monthly' | 'yearly';
+export type RecurringStatus = 'active' | 'paused' | 'cancelled';
 export type SubscriptionStatus = 'active' | 'paused' | 'cancelled';
 export type DebtDirection = 'i_owe' | 'they_owe';
 export type DebtStatus = 'pending' | 'partial' | 'settled';
@@ -60,7 +62,28 @@ export interface Transaction {
   receipt_url: string | null;
   is_recurring: boolean;
   recurrence_rule: string | null;
+  recurring_transaction_id: string | null;
   tags: string[] | null;
+  created_at: string;
+  // joined
+  account?: Account;
+  category?: Category;
+}
+
+export interface RecurringTransaction {
+  id: string;
+  user_id: string;
+  account_id: string | null;
+  category_id: string | null;
+  type: 'expense' | 'income';
+  amount: number;
+  description: string | null;
+  notes: string | null;
+  recurrence_rule: RecurrenceRule;
+  next_run_date: string;
+  status: RecurringStatus;
+  notify_days_before: number | null;
+  notification_id: string | null;
   created_at: string;
   // joined
   account?: Account;
@@ -77,7 +100,7 @@ export interface Subscription {
   billing_cycle: BillingCycle;
   next_renewal_date: string;
   status: SubscriptionStatus;
-  notify_days_before: number;
+  notify_days_before: number | null;
   notification_id: string | null;
   notes: string | null;
   created_at: string;
@@ -106,6 +129,7 @@ export interface NotificationPreferences {
   budget_100_alert: boolean;
   monthly_summary: boolean;
   subscription_days_before: number;
+  recurring_transaction_days_before: number;
   updated_at: string;
 }
 

@@ -7,6 +7,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES = {
   budget_100_alert: true,
   monthly_summary: true,
   subscription_days_before: 3,
+  recurring_transaction_days_before: 3,
 };
 
 export type NotificationPreferencePayload = typeof DEFAULT_NOTIFICATION_PREFERENCES;
@@ -31,7 +32,4 @@ export async function getOrCreateNotificationPreferences(userId: string): Promis
   return data;
 }
 
-export async function getSubscriptionReminderDays(userId: string): Promise<number> {
-  const preferences = await getOrCreateNotificationPreferences(userId);
-  return preferences?.subscription_days_before ?? DEFAULT_NOTIFICATION_PREFERENCES.subscription_days_before;
-}
+

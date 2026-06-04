@@ -4,37 +4,35 @@
     "slug": "finanzapp",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/app_icon.png",
     "userInterfaceStyle": "automatic",
     "splash": {
-      "image": "./assets/splash.png",
+      "image": "./assets/splash_icon.png",
       "resizeMode": "contain",
       "backgroundColor": "#0F172A"
     },
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.tuusuario.finanzapp"
+      "bundleIdentifier": "com.pencho12.finanzapp"
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
+        "foregroundImage": "./assets/app_logo.png",
         "backgroundColor": "#0F172A"
       },
-      "package": "com.tuusuario.finanzapp"
+      "package": "com.pencho12.finanzapp",
+      "googleServicesFile": "./google-services.json",
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
     },
     "plugins": [
       "expo-router",
       "expo-font",
       [
-        "expo-camera",
-        {
-          "cameraPermission": "Necesitamos acceso a la cámara para escanear tickets."
-        }
-      ],
-      [
         "expo-notifications",
         {
-          "icon": "./assets/notification-icon.png",
+          "icon": "./assets/notification_icon.png",
           "color": "#0F172A"
         }
       ],
@@ -43,6 +41,12 @@
     "scheme": "finanzapp",
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "5b04c90c-9bf2-49c1-aada-e071f5050a42"
+      }
     }
   }
 }

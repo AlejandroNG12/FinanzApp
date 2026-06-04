@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, LayoutChangeEvent, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { LineChart } from 'react-native-gifted-charts';
+import { LineChart, BarChart } from 'react-native-gifted-charts';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { format } from 'date-fns';
+import { format, startOfMonth, endOfMonth, subMonths } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { supabase } from '@/lib/supabase';
 import { colors, fonts } from '@/constants/theme';
@@ -18,8 +18,9 @@ export default function BalanceHistoryScreen() {
   const [snapshots, setSnapshots] = useState<BalanceSnapshot[]>([]);
   const [account, setAccount] = useState<Account | null>(null);
   const [loading, setLoading] = useState(true);
+  const [monthlyData, setMonthlyData] = useState<{ month: number; year: number; income: number; expense: number; label: string }[]>([]);
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const [chartContainerWidth, setChartContainerWidth] = useState(0);
   const year = new Date().getFullYear();
   const isAccountScope = scope === 'account' && !!accountId;
 
@@ -62,6 +63,46 @@ export default function BalanceHistoryScreen() {
 
     const { data } = await query;
     setSnapshots((data ?? []) as BalanceSnapshot[]);
+
+    // Load monthly income/expense for last 6 months
+    const months: { month: number; year: number; label: string }[] = [];
+    const now = new Date();
+    for (let i = 5; i >= 0; i--) {
+      const d = subMonths(now, i);
+      months.push({ month: d.getMonth() + 1, year: d.getFullYear(), label: format(d, 'MMM', { locale: es }) });
+    }
+
+    const txFrom = startOfMonth(subMonths(now, 5)).toISOString();
+    const txTo = endOfMonth(now).toISOString();
+    let txQuery = supabase
+      .from('transactions')
+      .select('type, amount, date')
+      .eq('user_id', user.id)
+      .gte('date', txFrom)
+      .lte('date', txTo);
+
+    if (isAccountScope) {
+      txQuery = txQuery.eq('account_id', accountId);
+    }
+
+    const { data: txData } = await txQuery;
+    const txRows = (txData ?? []) as { type: string; amount: number; date: string }[];
+
+    const aggregated = months.map((m) => {
+      const monthTx = txRows.filter((tx) => {
+        const d = new Date(tx.date);
+        return d.getMonth() + 1 === m.month && d.getFullYear() === m.year;
+      });
+      const income = monthTx
+        .filter((tx) => tx.type === 'income')
+        .reduce((s, tx) => s + Number(tx.amount), 0);
+      const expense = monthTx
+        .filter((tx) => tx.type === 'expense')
+        .reduce((s, tx) => s + Number(tx.amount), 0);
+      return { ...m, income, expense };
+    });
+    setMonthlyData(aggregated);
+
     setLoading(false);
   };
 
@@ -71,11 +112,34 @@ export default function BalanceHistoryScreen() {
     dataPointText: formatCurrency(snapshot.balance),
   })), [snapshots]);
 
-  const firstBalance = snapshots.length > 0 ? Number(snapshots[0].balance) : 0;
+  const previousBalance = snapshots.length > 1 ? Number(snapshots[snapshots.length - 2].balance) : null;
   const currentBalance = snapshots.length > 0 ? Number(snapshots[snapshots.length - 1].balance) : 0;
-  const diff = currentBalance - firstBalance;
-  const diffPercent = firstBalance !== 0 ? (diff / Math.abs(firstBalance)) * 100 : 0;
-  const chartWidth = Math.max(width - 80, 260);
+  const weeklyDiff = previousBalance !== null ? currentBalance - previousBalance : null;
+  const chartPadding = 48;
+  const chartWidth = Math.max(chartContainerWidth - chartPadding, 0);
+  const spacing = chartData.length > 1 ? chartWidth / (chartData.length - 1) : 0;
+
+  const chartValues = useMemo(() => chartData.map(d => d.value), [chartData]);
+  const dataMin = chartValues.length > 0 ? Math.min(...chartValues) : 0;
+  const dataMax = chartValues.length > 0 ? Math.max(...chartValues) : 0;
+  const dataRange = dataMax - dataMin || Math.abs(dataMin) * 0.1 || 10;
+  const margin = dataRange * 0.08;
+  const chartMaxValue = dataMax + margin;
+  const chartMinValue = dataMin - margin;
+
+  const onChartLayout = useCallback((e: LayoutChangeEvent) => {
+    setChartContainerWidth(e.nativeEvent.layout.width);
+  }, []);
+
+  const maxMonthlyValue = Math.max(1, ...monthlyData.map(m => Math.max(m.income, m.expense)));
+  const barData = monthlyData.flatMap((m) => [
+    { value: m.income, frontColor: colors.income, label: m.label },
+    { value: m.expense, frontColor: colors.expense, label: '' },
+  ]);
+  const totalBars = barData.length;
+  const barChartWidth = Math.max(chartContainerWidth - 40, 0);
+  const barSpacing = barChartWidth / (totalBars + 1);
+  const barWidth = barSpacing * 0.5;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -110,13 +174,21 @@ export default function BalanceHistoryScreen() {
                 {formatCurrency(currentBalance)}
               </Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 }}>
-                <Ionicons name={diff >= 0 ? 'trending-up' : 'trending-down'} size={16} color={diff >= 0 ? colors.income : colors.expense} />
-                <Text style={{ fontSize: 13, fontFamily: fonts.semibold, color: diff >= 0 ? colors.income : colors.expense }}>
-                  {diff >= 0 ? '+' : ''}{formatCurrency(diff)} ({diffPercent >= 0 ? '+' : ''}{diffPercent.toFixed(1)}%)
-                </Text>
-                <Text style={{ fontSize: 13, fontFamily: fonts.regular, color: colors.textTertiary }}>
-                  desde el primer registro
-                </Text>
+                {weeklyDiff !== null ? (
+                  <>
+                    <Ionicons name={weeklyDiff >= 0 ? 'trending-up' : 'trending-down'} size={16} color={weeklyDiff >= 0 ? colors.income : colors.expense} />
+                    <Text style={{ fontSize: 13, fontFamily: fonts.semibold, color: weeklyDiff >= 0 ? colors.income : colors.expense }}>
+                      {weeklyDiff >= 0 ? '+' : ''}{formatCurrency(weeklyDiff)}
+                    </Text>
+                    <Text style={{ fontSize: 13, fontFamily: fonts.regular, color: colors.textTertiary }}>
+                      desde la semana anterior
+                    </Text>
+                  </>
+                ) : (
+                  <Text style={{ fontSize: 13, fontFamily: fonts.regular, color: colors.textTertiary }}>
+                    Primer registro de balance
+                  </Text>
+                )}
               </View>
             </Card>
           </View>
@@ -127,7 +199,7 @@ export default function BalanceHistoryScreen() {
                 Progreso anual
               </Text>
               <Text style={{ fontSize: 12, fontFamily: fonts.regular, color: colors.textTertiary, marginBottom: 22 }}>
-                Se guarda un punto por quincena.
+                Se guarda un punto por semana.
               </Text>
 
               {chartData.length < 2 ? (
@@ -138,29 +210,93 @@ export default function BalanceHistoryScreen() {
                   </Text>
                 </View>
               ) : (
-                <LineChart
-                  data={chartData}
-                  width={chartWidth}
-                  height={240}
-                  spacing={Math.max(34, chartWidth / Math.max(chartData.length - 1, 1))}
-                  color={account?.color ?? colors.primary}
-                  thickness={3}
-                  curved
-                  hideDataPoints={false}
-                  dataPointsColor={account?.color ?? colors.primary}
-                  dataPointsRadius={4}
-                  yAxisTextStyle={{ color: colors.textTertiary, fontSize: 10 }}
-                  xAxisLabelTextStyle={{ color: colors.textTertiary, fontSize: 10 }}
-                  rulesColor={colors.border}
-                  xAxisColor={colors.border}
-                  yAxisColor={colors.border}
-                  noOfSections={4}
-                  areaChart
-                  startFillColor={(account?.color ?? colors.primary) + '55'}
-                  endFillColor={(account?.color ?? colors.primary) + '05'}
-                  startOpacity={0.35}
-                  endOpacity={0.02}
-                />
+                <View onLayout={onChartLayout}>
+                  <View style={{ overflow: 'hidden' }}>
+                    <LineChart
+                      data={chartData}
+                      width={chartWidth}
+                      height={240}
+                      spacing={spacing}
+                      initialSpacing={chartPadding / 2}
+                      endSpacing={chartPadding / 2}
+                      color={account?.color ?? colors.primary}
+                      thickness={3}
+                      curved
+                      hideDataPoints={false}
+                      dataPointsColor={account?.color ?? colors.primary}
+                      dataPointsRadius={4}
+                      yAxisTextStyle={{ color: colors.textTertiary, fontSize: 10 }}
+                      xAxisLabelTextStyle={{ color: colors.textTertiary, fontSize: 10 }}
+                      rulesColor={colors.border}
+                      xAxisColor={colors.border}
+                      yAxisColor={colors.border}
+                      noOfSections={4}
+                      areaChart
+                      startFillColor={(account?.color ?? colors.primary) + '55'}
+                      endFillColor={(account?.color ?? colors.primary) + '05'}
+                      startOpacity={0.35}
+                      endOpacity={0.02}
+                      maxValue={chartMaxValue}
+                      mostNegativeValue={chartMinValue}
+                    />
+                  </View>
+                </View>
+              )}
+            </Card>
+          </View>
+
+          {/* Ingresos vs Gastos */}
+          <View style={{ marginTop: 18 }}>
+            <Card>
+              <Text style={{ fontSize: 18, fontFamily: fonts.bold, color: colors.textPrimary, marginBottom: 4 }}>
+                Ingresos vs gastos
+              </Text>
+              <Text style={{ fontSize: 12, fontFamily: fonts.regular, color: colors.textTertiary, marginBottom: 22 }}>
+                Últimos 6 meses
+              </Text>
+
+              {monthlyData.length === 0 ? (
+                <View style={{ alignItems: 'center', paddingVertical: 44 }}>
+                  <Ionicons name="bar-chart-outline" size={42} color={colors.textTertiary} />
+                  <Text style={{ fontSize: 14, fontFamily: fonts.regular, color: colors.textTertiary, marginTop: 12, textAlign: 'center' }}>
+                    Aún no hay suficientes datos.
+                  </Text>
+                </View>
+              ) : (
+                <View onLayout={onChartLayout}>
+                  <View style={{ overflow: 'hidden' }}>
+                    <BarChart
+                      data={barData}
+                      width={barChartWidth}
+                      height={180}
+                      barWidth={barWidth}
+                      spacing={barSpacing}
+                      initialSpacing={barSpacing}
+                      endSpacing={barSpacing}
+                      yAxisTextStyle={{ color: colors.textTertiary, fontSize: 9 }}
+                      xAxisLabelTextStyle={{ color: colors.textTertiary, fontSize: 9 }}
+                      rulesColor={colors.border}
+                      xAxisColor={colors.border}
+                      yAxisColor={colors.border}
+                      noOfSections={3}
+                      maxValue={maxMonthlyValue * 1.15}
+                      isAnimated
+                      barBorderRadius={3}
+                      showGradient={false}
+                    />
+                  </View>
+                  {/* Legend */}
+                  <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 24, marginTop: 14 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: colors.income }} />
+                      <Text style={{ fontSize: 12, fontFamily: fonts.regular, color: colors.textSecondary }}>Ingresos</Text>
+                    </View>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: colors.expense }} />
+                      <Text style={{ fontSize: 12, fontFamily: fonts.regular, color: colors.textSecondary }}>Gastos</Text>
+                    </View>
+                  </View>
+                </View>
               )}
             </Card>
           </View>

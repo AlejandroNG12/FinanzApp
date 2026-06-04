@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Alert, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '@/lib/supabase';
 import { Subscription } from '@/types/database';
@@ -23,11 +23,7 @@ export default function SubscriptionDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (id) fetchSubscription();
-  }, [id]);
-
-  const fetchSubscription = async () => {
+  const fetchSubscription = useCallback(async () => {
     setLoading(true);
     const { data } = await supabase
       .from('subscriptions')
@@ -36,7 +32,11 @@ export default function SubscriptionDetailScreen() {
       .single();
     setSub(data);
     setLoading(false);
-  };
+  }, [id]);
+
+  useFocusEffect(useCallback(() => {
+    if (id) fetchSubscription();
+  }, [fetchSubscription]));
 
   const handleEdit = () => {
     router.push(`/add-subscription?id=${id}`);
@@ -244,7 +244,8 @@ export default function SubscriptionDetailScreen() {
         {/* Details */}
         <Card style={{ marginTop: 16 }}>
           <Row label="Próxima renovación" value={formatDate(sub.next_renewal_date)} />
-          <Row label="Cuenta" value={sub.account?.name ?? '—'} last />
+          <Row label="Cuenta" value={sub.account?.name ?? '—'} />
+          <Row label="Recordatorio" value={sub.notify_days_before === null ? 'Sin recordatorio' : sub.notify_days_before === 0 ? 'El mismo día' : `${sub.notify_days_before} días antes`} last />
         </Card>
 
         {/* Monthly/Yearly impact */}

@@ -1,6 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-type Profile = { id: string };
+type Profile = { user_id: string };
 type PushToken = { token: string };
 type Totals = { income: number; expense: number };
 
@@ -8,7 +8,7 @@ const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
 const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const supabase = createClient(supabaseUrl, serviceRoleKey);
 
-Deno.serve(async () => {
+Deno.serve(async (req) => {
   const now = new Date();
   const day = now.getDay();
   const monday = new Date(now);
@@ -28,9 +28,9 @@ Deno.serve(async () => {
 
   let sent = 0;
   for (const preference of preferences as Profile[]) {
-    const totals = await getTotals(preference.id, monday.toISOString(), sunday.toISOString());
+    const totals = await getTotals(preference.user_id, monday.toISOString(), sunday.toISOString());
     const body = `Semana: ${formatCurrency(totals.income)} ingresados, ${formatCurrency(totals.expense)} gastados.`;
-    sent += await sendToUser(preference.id, 'Resumen semanal', body, { url: '/' });
+    sent += await sendToUser(preference.user_id, 'Resumen semanal', body, { url: '/' });
   }
 
   return json({ sent });

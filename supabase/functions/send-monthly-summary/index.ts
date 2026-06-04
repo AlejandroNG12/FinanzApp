@@ -1,6 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-type Profile = { id: string };
+type Profile = { user_id: string };
 type PushToken = { token: string };
 type Transaction = {
   date: string;
@@ -34,9 +34,9 @@ Deno.serve(async () => {
 
   let sent = 0;
   for (const preference of preferences as Profile[]) {
-    const transactions = await getTransactions(preference.id, firstOfPreviousMonth.toISOString(), lastOfPreviousMonth.toISOString());
+    const transactions = await getTransactions(preference.user_id, firstOfPreviousMonth.toISOString(), lastOfPreviousMonth.toISOString());
     const csv = transactionsToCSV(transactions);
-    const path = `${preference.id}/${year}-${String(month).padStart(2, '0')}.csv`;
+    const path = `${preference.user_id}/${year}-${String(month).padStart(2, '0')}.csv`;
 
     const { error: uploadError } = await supabase.storage
       .from('reports')
@@ -48,14 +48,14 @@ Deno.serve(async () => {
     if (uploadError) continue;
 
     await supabase.from('monthly_reports').upsert({
-      user_id: preference.id,
+      user_id: preference.user_id,
       month,
       year,
       file_url: path,
       generated_at: new Date().toISOString(),
     }, { onConflict: 'user_id,month,year' });
 
-    sent += await sendToUser(preference.id, 'Reporte mensual disponible', `El CSV de ${formatReportMonth(month, year)} ya está en tu histórico.`, { url: '/reports' });
+    sent += await sendToUser(preference.user_id, 'Reporte mensual disponible', `El CSV de ${formatReportMonth(month, year)} ya está en tu histórico.`, { url: '/reports' });
   }
 
   return json({ sent });

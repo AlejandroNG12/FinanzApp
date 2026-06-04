@@ -9,7 +9,7 @@ import { useTransactionsStore } from '@/stores/transactionsStore';
 import { useAuthStore } from '@/stores/authStore';
 import { colors, fonts } from '@/constants/theme';
 import { formatCurrency, formatDate, getCurrentMonthRange } from '@/utils/formatters';
-import { Account } from '@/types/database';
+import { Account, Transaction } from '@/types/database';
 import { Card } from '@/components/ui/Card';
 import { SectionHeader } from '@/components/ui/SectionHeader';
 import { isTransferTransaction } from '@/utils/transactions';
@@ -44,6 +44,7 @@ export default function DashboardScreen({ onOpenTransactions }: DashboardScreenP
   const [profileName, setProfileName] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState('');
   const [savingName, setSavingName] = useState(false);
+  const [recentTransactions, setRecentTransactions] = useState<Transaction[]>([]);
   const insets = useSafeAreaInsets();
 
   const { month, year } = getCurrentMonthRange();
@@ -52,6 +53,14 @@ export default function DashboardScreen({ onOpenTransactions }: DashboardScreenP
     fetchTransactions(month, year);
     const { data: { user: authUser } } = await supabase.auth.getUser();
     if (!authUser) return;
+
+    const { data: recent } = await supabase
+      .from('transactions')
+      .select('*, account:accounts(*), category:categories(*)')
+      .eq('user_id', authUser.id)
+      .order('date', { ascending: false })
+      .limit(10);
+    setRecentTransactions(recent ?? []);
 
     const { data: accountsData } = await supabase
       .from('accounts')
@@ -179,7 +188,7 @@ export default function DashboardScreen({ onOpenTransactions }: DashboardScreenP
   const prefix = donutView === 'income' ? '+' : '-';
   const fBalance = hideBalances ? '******' : formatCurrency(balance);
   const fSlice = hideBalances ? '******' : `${prefix}${formatCurrency(activeSlice.amount)}`;
-  const recentTx = filteredTransactions.slice(0, 5);
+  const recentTx = recentTransactions;
   const greeting = profileName ? `Hola, ${profileName}` : 'Hola';
   const openBalanceHistory = () => {
     router.push({

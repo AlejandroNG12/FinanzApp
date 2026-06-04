@@ -10,11 +10,20 @@ import { supabase } from '@/lib/supabase';
 import { Account, BillingCycle } from '@/types/database';
 import { colors, fonts } from '@/constants/theme';
 import { scheduleReminder, cancelReminder } from '@/lib/notifications';
-import { getSubscriptionReminderDays } from '@/lib/notificationPreferences';
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, startOfWeek, endOfWeek, isSameMonth, isSameDay, isToday } from 'date-fns';
 import { es } from 'date-fns/locale';
 
 const WEEKDAYS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+
+const REMINDER_OPTIONS: { label: string; value: number | null }[] = [
+  { label: 'Sin recordatorio', value: null },
+  { label: 'El mismo día', value: 0 },
+  { label: '1 día antes', value: 1 },
+  { label: '3 días antes', value: 3 },
+  { label: '5 días antes', value: 5 },
+  { label: '7 días antes', value: 7 },
+  { label: '14 días antes', value: 14 },
+];
 const CYCLES: { label: string; value: BillingCycle }[] = [
   { label: 'Semanal', value: 'weekly' },
   { label: 'Mensual', value: 'monthly' },
@@ -34,6 +43,8 @@ export default function AddSubscriptionScreen() {
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [showCalendar, setShowCalendar] = useState(false);
   const [calendarViewDate, setCalendarViewDate] = useState(new Date());
+  const [notifyDaysBefore, setNotifyDaysBefore] = useState<number | null>(null);
+  const [showReminderPicker, setShowReminderPicker] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadingEdit, setLoadingEdit] = useState(isEditing);
 
@@ -60,7 +71,9 @@ export default function AddSubscriptionScreen() {
       setAmount(data.amount.toString());
       setCycle(data.billing_cycle);
       setAccountId(data.account_id ?? '');
-      setSelectedDate(new Date(data.next_renewal_date));
+      setNotifyDaysBefore(data.notify_days_before);
+      const [y, m, d] = data.next_renewal_date.split('-').map(Number);
+      setSelectedDate(new Date(y, m - 1, d));
     }
     setLoadingEdit(false);
   };
@@ -95,7 +108,6 @@ export default function AddSubscriptionScreen() {
     if (!user) { setSaving(false); return; }
 
     const categoryId = await fetchOrCreateCategory(user.id);
-    const notifyDaysBefore = await getSubscriptionReminderDays(user.id);
 
     const payload = {
       user_id: user.id,
@@ -104,7 +116,7 @@ export default function AddSubscriptionScreen() {
       billing_cycle: cycle,
       account_id: accountId,
       category_id: categoryId,
-      next_renewal_date: selectedDate.toISOString().split('T')[0],
+      next_renewal_date: format(selectedDate, 'yyyy-MM-dd'),
       notify_days_before: notifyDaysBefore,
     };
 
@@ -125,16 +137,20 @@ export default function AddSubscriptionScreen() {
     }
 
     if (subId) {
-      const notifId = await scheduleReminder(
-        subId,
-        name.trim(),
-        numAmount,
-        selectedDate.toISOString().split('T')[0],
-        cycle,
-        notifyDaysBefore,
-      );
-      if (notifId) {
-        await supabase.from('subscriptions').update({ notification_id: notifId }).eq('id', subId);
+      if (notifyDaysBefore !== null) {
+        const notifId = await scheduleReminder(
+          subId,
+          name.trim(),
+          numAmount,
+          format(selectedDate, 'yyyy-MM-dd'),
+          cycle,
+          notifyDaysBefore,
+        );
+        if (notifId) {
+          await supabase.from('subscriptions').update({ notification_id: notifId }).eq('id', subId);
+        }
+      } else {
+        await supabase.from('subscriptions').update({ notification_id: null }).eq('id', subId);
       }
     }
 
@@ -275,7 +291,62 @@ export default function AddSubscriptionScreen() {
             {format(selectedDate, "d 'de' MMMM 'de' yyyy", { locale: es })}
           </Text>
         </TouchableOpacity>
+
+        {/* Reminder */}
+        <Text style={{ fontSize: 13, fontFamily: fonts.medium, color: colors.textSecondary, marginBottom: 10 }}>Recordatorio</Text>
+        <TouchableOpacity
+          style={{
+            flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+            backgroundColor: colors.surface, borderRadius: 12,
+            paddingHorizontal: 14, paddingVertical: 14, marginBottom: 20,
+          }}
+          onPress={() => setShowReminderPicker(true)}
+          activeOpacity={0.7}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Ionicons name="alarm-outline" size={20} color={colors.textSecondary} />
+            <Text style={{ fontSize: 15, fontFamily: fonts.regular, color: colors.textPrimary }}>
+              {notifyDaysBefore === null ? 'Sin recordatorio' : notifyDaysBefore === 0 ? 'El mismo día' : `${notifyDaysBefore} días antes`}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />
+        </TouchableOpacity>
       </ScrollView>
+
+      {/* Reminder picker */}
+      <Modal visible={showReminderPicker} transparent animationType="fade" onRequestClose={() => setShowReminderPicker(false)}>
+        <Pressable style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.6)' }} onPress={() => setShowReminderPicker(false)}>
+          <Pressable style={{ backgroundColor: colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 24, paddingTop: 12, paddingBottom: insets.bottom + 24 }} onPress={() => {}}>
+            <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: colors.surfaceElevated, alignSelf: 'center', marginBottom: 20 }} />
+            <Text style={{ fontSize: 20, fontFamily: fonts.bold, color: colors.textPrimary, marginBottom: 20 }}>Recordatorio</Text>
+            {REMINDER_OPTIONS.map((option, i) => (
+              <TouchableOpacity
+                key={i}
+                style={{
+                  flexDirection: 'row', alignItems: 'center', gap: 14,
+                  paddingVertical: 16, borderBottomWidth: i < REMINDER_OPTIONS.length - 1 ? 1 : 0,
+                  borderBottomColor: colors.border,
+                }}
+                onPress={() => { setNotifyDaysBefore(option.value); setShowReminderPicker(false); }}
+                activeOpacity={0.6}
+              >
+                <View style={{
+                  width: 24, height: 24, borderRadius: 12, borderWidth: 2,
+                  borderColor: notifyDaysBefore === option.value ? colors.primary : colors.textTertiary,
+                  alignItems: 'center', justifyContent: 'center',
+                }}>
+                  {notifyDaysBefore === option.value && (
+                    <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: colors.primary }} />
+                  )}
+                </View>
+                <Text style={{ fontSize: 16, fontFamily: fonts.medium, color: colors.textPrimary }}>
+                  {option.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Save */}
       <View style={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 16, paddingTop: 12 }}>

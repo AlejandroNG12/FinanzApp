@@ -35,6 +35,35 @@ CREATE TABLE IF NOT EXISTS categories (
   parent_id UUID REFERENCES categories(id) ON DELETE SET NULL
 );
 
+-- Transacciones recurrentes
+CREATE TABLE IF NOT EXISTS recurring_transactions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID REFERENCES profiles(id) ON DELETE CASCADE NOT NULL,
+  account_id UUID REFERENCES accounts(id) ON DELETE SET NULL,
+  category_id UUID REFERENCES categories(id) ON DELETE SET NULL,
+  type TEXT NOT NULL CHECK (type IN ('expense', 'income')),
+  amount NUMERIC(12,2) NOT NULL CHECK (amount > 0),
+  description TEXT,
+  notes TEXT,
+  recurrence_rule TEXT NOT NULL CHECK (recurrence_rule IN ('weekly', 'monthly', 'yearly')),
+  next_run_date DATE NOT NULL,
+  status TEXT DEFAULT 'active' CHECK (status IN ('active', 'paused', 'cancelled')),
+  notify_days_before INT DEFAULT NULL,
+  notification_id TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE recurring_transactions ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "users_select_own_recurring" ON recurring_transactions
+  FOR SELECT USING (auth.uid() = user_id);
+CREATE POLICY "users_insert_own_recurring" ON recurring_transactions
+  FOR INSERT WITH CHECK (auth.uid() = user_id);
+CREATE POLICY "users_update_own_recurring" ON recurring_transactions
+  FOR UPDATE USING (auth.uid() = user_id);
+CREATE POLICY "users_delete_own_recurring" ON recurring_transactions
+  FOR DELETE USING (auth.uid() = user_id);
+
 -- Transacciones
 CREATE TABLE IF NOT EXISTS transactions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -49,6 +78,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   receipt_url TEXT,
   is_recurring BOOLEAN DEFAULT FALSE,
   recurrence_rule TEXT,
+  recurring_transaction_id UUID REFERENCES recurring_transactions(id) ON DELETE SET NULL,
   tags TEXT[],
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -64,7 +94,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   billing_cycle TEXT NOT NULL CHECK (billing_cycle IN ('weekly','monthly','yearly')),
   next_renewal_date DATE NOT NULL,
   status TEXT DEFAULT 'active' CHECK (status IN ('active','paused','cancelled')),
-  notify_days_before INT DEFAULT 3,
+  notify_days_before INT DEFAULT NULL,
   notification_id TEXT,
   notes TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW()
@@ -90,6 +120,7 @@ CREATE TABLE IF NOT EXISTS notification_preferences (
   budget_100_alert BOOLEAN DEFAULT TRUE,
   monthly_summary BOOLEAN DEFAULT TRUE,
   subscription_days_before INT DEFAULT 3 CHECK (subscription_days_before BETWEEN 0 AND 30),
+  recurring_transaction_days_before INT DEFAULT 3 CHECK (recurring_transaction_days_before BETWEEN 0 AND 30),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -268,6 +299,27 @@ CREATE POLICY "reports_storage_owner_select" ON storage.objects
   FOR SELECT TO authenticated
   USING (bucket_id = 'reports' AND (storage.foldername(name))[1] = (SELECT auth.uid())::TEXT);
 
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('receipts', 'receipts', FALSE)
+ON CONFLICT (id) DO NOTHING;
+
+CREATE POLICY "receipts_insert_own" ON storage.objects
+  FOR INSERT TO authenticated
+  WITH CHECK (bucket_id = 'receipts' AND (storage.foldername(name))[1] = (SELECT auth.uid())::TEXT);
+
+CREATE POLICY "receipts_select_own" ON storage.objects
+  FOR SELECT TO authenticated
+  USING (bucket_id = 'receipts' AND (storage.foldername(name))[1] = (SELECT auth.uid())::TEXT);
+
+CREATE POLICY "receipts_update_own" ON storage.objects
+  FOR UPDATE TO authenticated
+  USING (bucket_id = 'receipts' AND (storage.foldername(name))[1] = (SELECT auth.uid())::TEXT)
+  WITH CHECK (bucket_id = 'receipts' AND (storage.foldername(name))[1] = (SELECT auth.uid())::TEXT);
+
+CREATE POLICY "receipts_delete_own" ON storage.objects
+  FOR DELETE TO authenticated
+  USING (bucket_id = 'receipts' AND (storage.foldername(name))[1] = (SELECT auth.uid())::TEXT);
+
 CREATE POLICY "profiles_owner" ON profiles FOR ALL USING (id = auth.uid());
 
 GRANT SELECT, INSERT ON balance_snapshots TO authenticated;
@@ -275,7 +327,7 @@ GRANT SELECT, INSERT ON balance_snapshots TO authenticated;
 CREATE OR REPLACE FUNCTION public.capture_balance_snapshots()
 RETURNS VOID AS $$
 DECLARE
-  snapshot_period_key TEXT := TO_CHAR(NOW(), 'YYYY-MM') || CASE WHEN EXTRACT(DAY FROM NOW()) <= 15 THEN '-a' ELSE '-b' END;
+  snapshot_period_key TEXT := TO_CHAR(NOW(), 'IYYY-"W"IW');
 BEGIN
   INSERT INTO public.balance_snapshots (user_id, account_id, balance, captured_at, period_key)
   SELECT a.user_id, a.id, a.balance, NOW(), snapshot_period_key

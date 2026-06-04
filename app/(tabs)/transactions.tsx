@@ -1,5 +1,5 @@
 import { useCallback, useState, useMemo } from 'react';
-import { View, Text, FlatList, TouchableOpacity, TextInput, Pressable, Modal, Alert } from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, TextInput, Pressable, Modal, Alert, Image, ActivityIndicator } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -53,14 +53,46 @@ export default function TransactionsScreen() {
   const [filterModalVisible, setFilterModalVisible] = useState(false);
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
+  const [receiptPreviewLoading, setReceiptPreviewLoading] = useState(false);
   const [datePickerTarget, setDatePickerTarget] = useState<'start' | 'end' | null>(null);
   const [calendarViewDate, setCalendarViewDate] = useState(new Date());
   const { month, year } = getCurrentMonthRange();
+  const [selMonth, setSelMonth] = useState(month);
+  const [selYear, setSelYear] = useState(year);
   const insets = useSafeAreaInsets();
 
+  const isFilterByDate = !!startDate && !!endDate;
+
+  const fetchData = useCallback(() => {
+    if (startDate && endDate) {
+      fetchTransactions();
+    } else {
+      fetchTransactions(selMonth, selYear);
+    }
+  }, [fetchTransactions, selMonth, selYear, startDate, endDate]);
+
   useFocusEffect(useCallback(() => {
-    fetchTransactions(month, year);
-  }, [fetchTransactions, month, year]));
+    fetchData();
+  }, [fetchData]));
+
+  const goToPrevMonth = () => {
+    if (selMonth === 1) {
+      setSelMonth(12);
+      setSelYear(selYear - 1);
+    } else {
+      setSelMonth(selMonth - 1);
+    }
+  };
+
+  const goToNextMonth = () => {
+    if (selMonth === 12) {
+      setSelMonth(1);
+      setSelYear(selYear + 1);
+    } else {
+      setSelMonth(selMonth + 1);
+    }
+  };
 
   const hasActiveFilter = filter !== 'all' || startDate || endDate;
 
@@ -81,7 +113,7 @@ export default function TransactionsScreen() {
   const grouped = useMemo(() => groupByDate(filtered), [filtered]);
 
   const hasDateFilter = startDate || endDate;
-  const emptyMessage = hasDateFilter ? 'Sin movimientos con estos filtros' : 'Sin movimientos este mes';
+  const emptyMessage = hasDateFilter ? 'Sin movimientos con estos filtros' : `Sin movimientos en ${format(new Date(selYear, selMonth - 1), "MMMM ''yy", { locale: es })}`;
 
   const calendarDays = useMemo(() => {
     const monthStart = startOfMonth(calendarViewDate);
@@ -168,12 +200,26 @@ export default function TransactionsScreen() {
       if (error) throw error;
 
       setSelectedTransaction(null);
-      await fetchTransactions(month, year);
+      await fetchData();
     } catch (e: any) {
       Alert.alert('Error', e.message ?? 'No se ha podido eliminar el movimiento');
     } finally {
       setDeleting(false);
     }
+  };
+
+  const openReceipt = async (tx: Transaction) => {
+    if (!tx.receipt_url) return;
+    setReceiptPreviewLoading(true);
+    setReceiptPreviewUrl(null);
+    const { data, error } = await supabase.storage.from('receipts').createSignedUrl(tx.receipt_url, 300);
+    if (error || !data) {
+      Alert.alert('Error', error?.message ?? 'No se pudo abrir el ticket');
+      setReceiptPreviewLoading(false);
+      return;
+    }
+    setReceiptPreviewUrl(data.signedUrl);
+    setReceiptPreviewLoading(false);
   };
 
   const confirmDeleteTransaction = (tx: Transaction) => {
@@ -194,9 +240,24 @@ export default function TransactionsScreen() {
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       {/* Header */}
       <View style={{ paddingTop: insets.top + 12, paddingHorizontal: 20, paddingBottom: 8 }}>
-        <Text style={{ fontSize: 28, fontFamily: fonts.bold, color: colors.textPrimary }}>
-          Movimientos
-        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Text style={{ fontSize: 28, fontFamily: fonts.bold, color: colors.textPrimary }}>
+            Movimientos
+          </Text>
+          {!isFilterByDate && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <TouchableOpacity onPress={goToPrevMonth} hitSlop={12} style={{ padding: 4 }}>
+                <Ionicons name="chevron-back" size={20} color={colors.textSecondary} />
+              </TouchableOpacity>
+              <Text style={{ fontSize: 15, fontFamily: fonts.semibold, color: colors.textSecondary, minWidth: 90, textAlign: 'center' }}>
+                {format(new Date(selYear, selMonth - 1), "MMMM ''yy", { locale: es })}
+              </Text>
+              <TouchableOpacity onPress={goToNextMonth} hitSlop={12} style={{ padding: 4 }}>
+                <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
       </View>
 
       {/* Search + Filter button */}
@@ -293,7 +354,7 @@ export default function TransactionsScreen() {
         keyExtractor={(item, i) => item.type === 'header' ? `h-${i}` : item.data.id}
         contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 120 }}
         refreshing={loading}
-        onRefresh={() => fetchTransactions(month, year)}
+        onRefresh={fetchData}
         ListEmptyComponent={
           <EmptyState
             icon="receipt-outline"
@@ -586,6 +647,25 @@ export default function TransactionsScreen() {
               <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />
             </TouchableOpacity>
 
+            {selectedTransaction?.receipt_url && (
+              <TouchableOpacity
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: colors.border }}
+                onPress={() => { const tx = selectedTransaction; setSelectedTransaction(null); openReceipt(tx!); }}
+                activeOpacity={0.6}
+              >
+                <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: colors.primaryLight, alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name="receipt-outline" size={20} color={colors.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 16, fontFamily: fonts.semibold, color: colors.textPrimary }}>Ver ticket</Text>
+                  <Text style={{ fontSize: 12, fontFamily: fonts.regular, color: colors.textTertiary }}>
+                    Foto adjunta del movimiento
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />
+              </TouchableOpacity>
+            )}
+
             <TouchableOpacity
               style={{ flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 16, opacity: deleting ? 0.6 : 1 }}
               disabled={!selectedTransaction || deleting}
@@ -601,6 +681,49 @@ export default function TransactionsScreen() {
                   {selectedTransaction && isTransferTransaction(selectedTransaction) ? 'Borrar también el movimiento asociado' : 'Revertir el balance de la cuenta'}
                 </Text>
               </View>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Receipt preview modal */}
+      <Modal
+        visible={receiptPreviewUrl !== null || receiptPreviewLoading}
+        transparent
+        animationType="fade"
+        onRequestClose={() => { setReceiptPreviewUrl(null); setReceiptPreviewLoading(false); }}
+      >
+        <Pressable
+          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', justifyContent: 'center', alignItems: 'center' }}
+          onPress={() => { setReceiptPreviewUrl(null); setReceiptPreviewLoading(false); }}
+        >
+          <Pressable style={{ width: '100%', height: '100%', justifyContent: 'center', alignItems: 'center' }} onPress={() => {}}>
+            {receiptPreviewLoading ? (
+              <ActivityIndicator color={colors.primary} size="large" />
+            ) : receiptPreviewUrl ? (
+              <Image
+                source={{ uri: receiptPreviewUrl }}
+                style={{ width: '100%', height: '85%' }}
+                resizeMode="contain"
+              />
+            ) : null}
+
+            <TouchableOpacity
+              style={{
+                position: 'absolute',
+                top: 60,
+                right: 20,
+                width: 36,
+                height: 36,
+                borderRadius: 18,
+                backgroundColor: 'rgba(255,255,255,0.15)',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+              onPress={() => { setReceiptPreviewUrl(null); setReceiptPreviewLoading(false); }}
+              hitSlop={12}
+            >
+              <Ionicons name="close" size={22} color="#FFFFFF" />
             </TouchableOpacity>
           </Pressable>
         </Pressable>

@@ -3,9 +3,9 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthStore } from '@/stores/authStore';
-import { useTransactionsStore } from '@/stores/transactionsStore';
 import { colors, fonts } from '@/constants/theme';
 import { transactionsToCSV, getCurrentMonthRange } from '@/utils/formatters';
+import { supabase } from '@/lib/supabase';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 
@@ -80,19 +80,29 @@ function MenuSection({ title, children }: { title: string; children: React.React
 
 export default function SettingsScreen() {
   const { user, signOut } = useAuthStore();
-  const { transactions } = useTransactionsStore();
   const insets = useSafeAreaInsets();
 
   const handleExportCSV = async () => {
     try {
-      const { month, year } = getCurrentMonthRange();
-      const csv = transactionsToCSV(transactions);
+      const { month, year, from, to } = getCurrentMonthRange();
+      const { data: { user: authUser } } = await supabase.auth.getUser();
+      if (!authUser) { Alert.alert('Error', 'No hay sesión activa'); return; }
+
+      const { data: txs } = await supabase
+        .from('transactions')
+        .select('*, account:accounts(*), category:categories(*)')
+        .eq('user_id', authUser.id)
+        .gte('date', from)
+        .lte('date', to)
+        .order('date', { ascending: true });
+
+      const csv = transactionsToCSV(txs ?? []);
       const fileName = `finanzapp-${year}-${String(month).padStart(2, '0')}.csv`;
       const fileUri = FileSystem.documentDirectory + fileName;
       await FileSystem.writeAsStringAsync(fileUri, csv, { encoding: FileSystem.EncodingType.UTF8 });
       await Sharing.shareAsync(fileUri, { mimeType: 'text/csv', dialogTitle: 'Exportar CSV' });
-    } catch (e) {
-      Alert.alert('Error', 'No se pudo exportar el CSV');
+    } catch (e: unknown) {
+      Alert.alert('Error', e instanceof Error ? e.message : 'No se pudo exportar el CSV');
     }
   };
 
@@ -168,6 +178,8 @@ export default function SettingsScreen() {
           <MenuItem icon="pricetag-outline" label="Categorías" onPress={() => router.push('/categories')} />
           <View style={{ height: 1, backgroundColor: colors.border, marginHorizontal: 16 }} />
           <MenuItem icon="notifications-outline" label="Notificaciones" onPress={() => router.push('/notifications')} />
+          <View style={{ height: 1, backgroundColor: colors.border, marginHorizontal: 16 }} />
+          <MenuItem icon="git-compare-outline" label="Deudas y préstamos" onPress={() => router.push('/debts')} />
         </MenuSection>
 
         {/* Sesión */}

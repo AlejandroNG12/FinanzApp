@@ -6,11 +6,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Notifications from 'expo-notifications';
 import { supabase } from '@/lib/supabase';
 import { colors, fonts } from '@/constants/theme';
-import { isExpoGo, registerPushToken, requestNotificationPermission, scheduleReminder, syncScheduledNotifications } from '@/lib/notifications';
+import { isExpoGo, registerPushToken, requestNotificationPermission, syncScheduledNotifications } from '@/lib/notifications';
 import { DEFAULT_NOTIFICATION_PREFERENCES, getOrCreateNotificationPreferences } from '@/lib/notificationPreferences';
-import { NotificationPreferences, Subscription } from '@/types/database';
-
-const DAY_OPTIONS = [0, 1, 3, 5, 7, 14];
+import { NotificationPreferences } from '@/types/database';
 
 export default function NotificationsScreen() {
   const insets = useSafeAreaInsets();
@@ -73,22 +71,6 @@ export default function NotificationsScreen() {
     }
 
     await syncScheduledNotifications(next);
-    if (changes.subscription_days_before !== undefined) {
-      await rescheduleSubscriptionReminders(next.user_id, changes.subscription_days_before);
-    }
-  };
-
-  const rescheduleSubscriptionReminders = async (userId: string, daysBefore: number) => {
-    const { data } = await supabase
-      .from('subscriptions')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('status', 'active');
-
-    await Promise.all((data ?? []).map(async (sub: Subscription) => {
-      const notificationId = await scheduleReminder(sub.id, sub.name, sub.amount, sub.next_renewal_date, sub.billing_cycle, daysBefore);
-      await supabase.from('subscriptions').update({ notify_days_before: daysBefore, notification_id: notificationId }).eq('id', sub.id);
-    }));
   };
 
   if (loading) {
@@ -149,29 +131,6 @@ export default function NotificationsScreen() {
           <ToggleRow label="Presupuesto al 100%" description="Aviso al alcanzar el límite" value={prefs.budget_100_alert} onValueChange={(value) => updatePreferences({ budget_100_alert: value })} />
           <Divider />
           <ToggleRow label="Reporte mensual" description="CSV automático del mes cerrado" value={prefs.monthly_summary} onValueChange={(value) => updatePreferences({ monthly_summary: value })} />
-        </Section>
-
-        <Section title="Suscripciones">
-          <Text style={{ fontSize: 14, fontFamily: fonts.medium, color: colors.textSecondary, marginBottom: 12 }}>
-            Recordar renovación con antelación
-          </Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {DAY_OPTIONS.map((days) => {
-              const active = prefs.subscription_days_before === days;
-              return (
-                <TouchableOpacity
-                  key={days}
-                  onPress={() => updatePreferences({ subscription_days_before: days })}
-                  activeOpacity={0.75}
-                  style={{ paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: active ? colors.primary : colors.surfaceElevated }}
-                >
-                  <Text style={{ fontSize: 13, fontFamily: fonts.semibold, color: active ? '#FFFFFF' : colors.textSecondary }}>
-                    {days === 0 ? 'El día' : `${days} días`}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
         </Section>
 
         {saving && <Text style={{ textAlign: 'center', color: colors.textTertiary, fontSize: 12, fontFamily: fonts.regular }}>Guardando...</Text>}

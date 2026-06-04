@@ -45,9 +45,9 @@ export async function scheduleReminder(
   amount: number,
   nextRenewalDate: string,
   billingCycle: BillingCycle,
-  notifyDaysBefore: number,
+  notifyDaysBefore: number | null,
 ): Promise<string | null> {
-  if (isExpoGo) return null;
+  if (isExpoGo || notifyDaysBefore === null) return null;
 
   const hasPermission = await requestNotificationPermission();
   if (!hasPermission) return null;
@@ -63,6 +63,45 @@ export async function scheduleReminder(
       title: 'Renovación próxima',
       body: `${name} — ${amount.toFixed(2)} EUR /${billingCycle === 'weekly' ? 'sem' : billingCycle === 'monthly' ? 'mes' : 'año'}`,
       data: { subscriptionId },
+    },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.DATE,
+      date: triggerDate,
+    },
+  });
+
+  return identifier;
+}
+
+export async function cancelRecurringTransactionReminder(recurringId: string): Promise<void> {
+  if (isExpoGo) return;
+  await Notifications.cancelScheduledNotificationAsync(`recurring:${recurringId}`);
+}
+
+export async function scheduleRecurringTransactionReminder(
+  recurringId: string,
+  description: string,
+  amount: number,
+  nextRunDate: string,
+  recurrenceRule: string,
+  notifyDaysBefore: number | null,
+): Promise<string | null> {
+  if (isExpoGo || notifyDaysBefore === null) return null;
+
+  const hasPermission = await requestNotificationPermission();
+  if (!hasPermission) return null;
+
+  const triggerDate = addDays(new Date(nextRunDate), -notifyDaysBefore);
+  if (triggerDate <= new Date()) return null;
+
+  await Notifications.cancelScheduledNotificationAsync(`recurring:${recurringId}`);
+
+  const identifier = await Notifications.scheduleNotificationAsync({
+    identifier: `recurring:${recurringId}`,
+    content: {
+      title: 'Movimiento recurrente próximo',
+      body: `${description} — ${amount.toFixed(2)} EUR /${recurrenceRule === 'weekly' ? 'sem' : recurrenceRule === 'monthly' ? 'mes' : 'año'}`,
+      data: { recurringTransactionId: recurringId, url: `/recurring-transaction/${recurringId}` },
     },
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.DATE,
